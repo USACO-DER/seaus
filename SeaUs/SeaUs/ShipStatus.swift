@@ -1,5 +1,10 @@
 import Foundation
 
+// TODO: Live positions via Open Waters (wss://ais.openwaters.io/v0/stream,
+// aisstream-compatible, max 50 MMSIs per subscription) to close GFW's ~3-day
+// lag. Token would be Secrets.openWatersToken. Coastal receivers only.
+// TODO: Heat-stress risk from weather along the route (e.g. Red Sea / Gulf in summer).
+
 struct ShipAlert: Identifiable, Hashable {
     enum Kind { case held, longVoyage, note }
     let kind: Kind
