@@ -11,11 +11,17 @@ struct PortVisitEvent: Decodable, Identifiable {
     let start: String
     let end: String
     let position: Position?
+    let vessel: Vessel?
     let port_visit: PortVisitInfo
 
     struct Position: Decodable {
         let lat: Double
         let lon: Double
+    }
+
+    struct Vessel: Decodable {
+        let name: String?
+        let flag: String?
     }
 
     struct PortVisitInfo: Decodable {
@@ -41,34 +47,66 @@ enum GFWDate {
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f.date(from: s) ?? .distantPast
     }
+
+    /// "YYYY-MM-DD" in UTC, the format GFW expects for start-date / end-date.
+    static func day(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: d)
+    }
+
+    /// Human-readable date in UTC (GFW timestamps are UTC), e.g. "Oct 22, 2025".
+    static func text(_ d: Date, time: Bool = false) -> String {
+        var style = Date.FormatStyle(date: .abbreviated, time: time ? .shortened : .omitted)
+        style.timeZone = TimeZone(identifier: "UTC")!
+        return d.formatted(style) + (time ? " UTC" : "")
+    }
 }
 
 struct VoyageStop: Identifiable {
+    /// A stop this long outside the loading countries is flagged as "held".
+    /// A guess based on past strandings, not an official threshold.
+    static let heldThresholdDays = 7.0
+
     let id: String
     let port: String
     let country: String
+    let arrival: Date
     let arrivedDay: Double
     let stayDays: Double
-    var heldTooLong: Bool { stayDays >= 7 }
+    let lat: Double?
+    let lon: Double?
+    var heldTooLong: Bool { stayDays >= Self.heldThresholdDays }
+    /// When this stop crossed the held threshold (nil if it never did).
+    var heldSince: Date? { heldTooLong ? arrival.addingTimeInterval(Self.heldThresholdDays * 86400) : nil }
 }
 
 struct Voyage {
     let shipName: String
     let loadingPort: String
+    let loadingCountry: String
     let departure: Date
     let stops: [VoyageStop]
 
-    // Starts the clock when the ship last left the loading country.
-    static func build(shipName: String, events: [PortVisitEvent], loadingCountry: String) -> Voyage? {
+    /// First moment SeaUs would have raised a "held" alert on this voyage.
+    var firstHeldAlert: Date? { stops.compactMap(\.heldSince).min() }
+
+    // Starts the clock when the ship last left any of the loading countries.
+    static func build(shipName: String, events: [PortVisitEvent], loadingCountries: Set<String>) -> Voyage? {
         let sorted = events.sorted { $0.startDate < $1.startDate }
-        guard let loadIndex = sorted.lastIndex(where: { $0.country == loadingCountry }) else { return nil }
+        guard let loadIndex = sorted.lastIndex(where: { loadingCountries.contains($0.country) }) else { return nil }
         let load = sorted[loadIndex]
         let departure = load.endDate
         let stops = sorted[(loadIndex + 1)...].map { e in
             VoyageStop(id: e.id, port: e.placeName, country: e.country,
+                       arrival: e.startDate,
                        arrivedDay: e.startDate.timeIntervalSince(departure) / 86400,
-                       stayDays: e.stayDays)
+                       stayDays: e.stayDays,
+                       lat: e.position?.lat, lon: e.position?.lon)
         }
-        return Voyage(shipName: shipName, loadingPort: load.placeName, departure: departure, stops: Array(stops))
+        return Voyage(shipName: shipName, loadingPort: load.placeName, loadingCountry: load.country,
+                      departure: departure, stops: Array(stops))
     }
 }

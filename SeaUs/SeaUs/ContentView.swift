@@ -39,7 +39,7 @@ struct ContentView: View {
             let events = try await GFWClient().portVisits(
                 vesselId: "d0143ae6c-c63e-287c-5ded-643fb9d8b476",
                 from: "2025-08-01", to: "2026-01-20")
-            voyage = Voyage.build(shipName: "SPIRIDON II", events: events, loadingCountry: "URY")
+            voyage = Voyage.build(shipName: "SPIRIDON II", events: events, loadingCountries: ["URY"])
             if voyage == nil { status = "No loading-port visit found" }
         } catch {
             status = "Error: \(error.localizedDescription)"
