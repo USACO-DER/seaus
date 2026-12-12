@@ -18,15 +18,31 @@ struct GFWClient {
         return data
     }
 
-    func portVisits(vesselId: String, from start: String, to end: String) async throws -> [PortVisitEvent] {
-        let data = try await getData("/events", [
+    static let portVisitsDataset = "public-global-port-visits-events:latest"
+
+    func eventsQuery(dataset: String, vesselId: String, from start: String, to end: String, offset: Int) -> [URLQueryItem] {
+        [
             URLQueryItem(name: "vessels[0]", value: vesselId),
-            URLQueryItem(name: "datasets[0]", value: "public-global-port-visits-events:latest"),
+            URLQueryItem(name: "datasets[0]", value: dataset),
             URLQueryItem(name: "start-date", value: start),
             URLQueryItem(name: "end-date", value: end),
             URLQueryItem(name: "limit", value: "50"),
-            URLQueryItem(name: "offset", value: "0")
-        ])
-        return try JSONDecoder().decode(EventsResponse.self, from: data).entries
+            URLQueryItem(name: "offset", value: String(offset))
+        ]
+    }
+
+    /// Fetches every port visit in the window, following `nextOffset` until it is null.
+    func portVisits(vesselId: String, from start: String, to end: String) async throws -> [PortVisitEvent] {
+        var all: [PortVisitEvent] = []
+        var offset: Int? = 0
+        while let current = offset {
+            let data = try await getData("/events", eventsQuery(dataset: Self.portVisitsDataset,
+                                                                vesselId: vesselId, from: start, to: end, offset: current))
+            let page = try JSONDecoder().decode(EventsResponse.self, from: data)
+            all += page.entries
+            // Guard against a server that echoes the same offset back forever.
+            offset = (page.nextOffset ?? 0) > current ? page.nextOffset : nil
+        }
+        return all
     }
 }

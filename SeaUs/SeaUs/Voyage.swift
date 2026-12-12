@@ -2,13 +2,21 @@ import Foundation
 
 struct EventsResponse: Decodable {
     let entries: [PortVisitEvent]
+    let nextOffset: Int?   // null when there are no more pages
+    let total: Int?
 }
 
 struct PortVisitEvent: Decodable, Identifiable {
     let id: String
     let start: String
     let end: String
+    let position: Position?
     let port_visit: PortVisitInfo
+
+    struct Position: Decodable {
+        let lat: Double
+        let lon: Double
+    }
 
     struct PortVisitInfo: Decodable {
         let durationHrs: Double
