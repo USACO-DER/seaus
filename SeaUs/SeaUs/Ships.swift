@@ -36,7 +36,8 @@ extension LivestockShip {
 
 // MARK: - Vessel search (IMO -> GFW vessel ID)
 
-struct VesselSearchResponse: Decodable {
+// nonisolated so the VesselResolver actor can decode it off the main actor.
+nonisolated struct VesselSearchResponse: Decodable {
     let entries: [Entry]
 
     struct Entry: Decodable {

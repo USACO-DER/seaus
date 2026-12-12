@@ -88,6 +88,8 @@ struct Voyage {
     let loadingPort: String
     let loadingCountry: String
     let departure: Date
+    let loadingLat: Double?
+    let loadingLon: Double?
     let stops: [VoyageStop]
 
     /// First moment SeaUs would have raised a "held" alert on this voyage.
@@ -107,6 +109,7 @@ struct Voyage {
                        lat: e.position?.lat, lon: e.position?.lon)
         }
         return Voyage(shipName: shipName, loadingPort: load.placeName, loadingCountry: load.country,
-                      departure: departure, stops: Array(stops))
+                      departure: departure, loadingLat: load.position?.lat, loadingLon: load.position?.lon,
+                      stops: Array(stops))
     }
 }

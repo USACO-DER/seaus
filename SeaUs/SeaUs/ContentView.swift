@@ -1,48 +1,106 @@
 import SwiftUI
 
+/// Main screen: list of tracked livestock ships with days since leaving a
+/// loading port and an alert badge; selecting one shows its voyage.
 struct ContentView: View {
-    @State private var voyage: Voyage?
-    @State private var status = "Tap to load the voyage"
+    @State private var statuses: [String: ShipStatus] = [:]
+    @State private var errors: [String: String] = [:]
+    @State private var selection: LivestockShip.ID?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Button("Load Spiridon II voyage") {
-                Task { await load() }
+        NavigationSplitView {
+            List(LivestockShip.all, selection: $selection) { ship in
+                ShipRow(ship: ship, status: statuses[ship.id], error: errors[ship.id])
             }
-            if let v = voyage {
-                Text(v.shipName).font(.title2).bold()
-                Text("Left \(v.loadingPort) on \(v.departure.formatted(date: .abbreviated, time: .shortened))")
-                    .foregroundStyle(.secondary)
-                List(v.stops) { stop in
-                    HStack {
-                        Text("Day \(stop.arrivedDay, specifier: "%.1f")")
-                            .monospacedDigit()
-                            .frame(width: 80, alignment: .leading)
-                        Text("\(stop.port) (\(stop.country))")
-                        Spacer()
-                        Text("stayed \(stop.stayDays, specifier: "%.1f") days")
-                            .foregroundStyle(stop.heldTooLong ? .red : .secondary)
-                            .bold(stop.heldTooLong)
-                    }
-                }
+            .navigationTitle("SeaUs")
+            .safeAreaInset(edge: .top) { header }
+            .refreshable { await loadAll() }
+            .toolbar {
+                Button("Refresh", systemImage: "arrow.clockwise") { Task { await loadAll() } }
+            }
+            .navigationSplitViewColumnWidth(min: 280, ideal: 320)
+        } detail: {
+            if let id = selection, let ship = LivestockShip.all.first(where: { $0.id == id }) {
+                ShipDetailView(ship: ship, current: statuses[ship.id])
+                    .id(ship.id)
             } else {
-                Text(status)
+                ContentUnavailableView("Select a ship", systemImage: "ferry",
+                                       description: Text("Days since each livestock carrier left its loading port."))
             }
         }
-        .padding()
-        .frame(minWidth: 600, minHeight: 400)
+        .safeAreaInset(edge: .bottom, spacing: 0) { FooterView() }
+        .frame(minWidth: 800, minHeight: 500)
+        .task { await loadAll() }
     }
 
-    func load() async {
-        status = "Loading…"
-        do {
-            let events = try await GFWClient().portVisits(
-                vesselId: "d0143ae6c-c63e-287c-5ded-643fb9d8b476",
-                from: "2025-08-01", to: "2026-01-20")
-            voyage = Voyage.build(shipName: "SPIRIDON II", events: events, loadingCountries: ["URY"])
-            if voyage == nil { status = "No loading-port visit found" }
-        } catch {
-            status = "Error: \(error.localizedDescription)"
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("After the Headlines").font(.headline)
+            Text("Days at sea for every livestock ship").font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal)
+        .padding(.vertical, 6)
+    }
+
+    private func loadAll() async {
+        for ship in LivestockShip.all {
+            do {
+                statuses[ship.id] = try await ShipStatus.load(ship: ship)
+                errors[ship.id] = nil
+            } catch {
+                errors[ship.id] = error.localizedDescription
+            }
         }
     }
+}
+
+struct ShipRow: View {
+    let ship: LivestockShip
+    let status: ShipStatus?
+    let error: String?
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(ship.name).bold()
+                Text("IMO \(ship.imo) · flag \(status?.flag ?? "?")")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let error {
+                    Text(error).font(.caption).foregroundStyle(.red).lineLimit(2)
+                } else if let status, let days = status.daysSinceLoadingDeparture {
+                    Text("\(Int(days)) days since leaving loading port")
+                        .font(.caption).monospacedDigit()
+                } else if status != nil {
+                    Text("No recent loading departure").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("Loading…").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if let status, status.hasWarning {
+                let count = status.alerts.filter(\.isWarning).count
+                Text("\(count)")
+                    .font(.caption.bold()).foregroundStyle(.white)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(.red, in: Capsule())
+                    .accessibilityLabel(Text("^[\(count) alert](inflect: true)"))
+            }
+        }
+    }
+}
+
+struct FooterView: View {
+    var body: some View {
+        Text("Powered by Global Fishing Watch. Data ~3 days behind live. Port-visit based: can't see whether animals are on board.")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(8)
+            .background(.bar)
+    }
+}
+
+#Preview {
+    ContentView()
 }
