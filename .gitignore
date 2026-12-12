@@ -65,3 +65,4 @@ fastlane/test_output
 .env
 Secrets.swift
 secrets.json
+.DS_Store
