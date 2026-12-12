@@ -1,24 +1,18 @@
-//
-//  ContentView.swift
-//  SeaUs
-//
-//  Created by Leo on 12/12/26.
-//
-
 import SwiftUI
 
 struct ContentView: View {
+    @State private var output = "Tap to test"
+
     var body: some View {
         VStack {
-            Image(systemName: "globe")
-                .imageScale(.large)
-                .foregroundStyle(.tint)
-            Text("Hello, world!")
+            Button("Look up Spiridon II") {
+                Task {
+                    do { output = try await GFWClient().searchVessel(imo: "7311329") }
+                    catch { output = "Error: \(error.localizedDescription)" }
+                }
+            }
+            ScrollView { Text(output).font(.caption.monospaced()).textSelection(.enabled) }
         }
         .padding()
     }
-}
-
-#Preview {
-    ContentView()
 }
