@@ -25,6 +25,7 @@ The app opens on a **How it works** screen, and an **activity feed** narrates ea
    - **Held:** a stop of 7 days or more outside those countries.
    - **Long voyage:** 21 days or more since leaving.
 4. **Right now:** SeaUs connects to Open Waters live AIS and listens in small areas around each ship's last known port. When a fleet ship is heard, SeaUs shows its position, speed, navigation status, crew-reported destination and draught.
+5. **Who is paying attention:** for every flagged ship, SeaUs searches Google News for the ship's name plus a livestock word and a ship word (English, last 12 months). Headlines without a livestock or shipping word are dropped. Ships that look stuck but have no coverage get a purple **"No news"** chip and their own filter, **"Flagged, no news"**. In the first run, about two-thirds of flagged ships had no coverage found.
 
 ## What you can do in the app
 
@@ -80,6 +81,7 @@ The 159 report ships live in `SeaUs/SeaUs/FleetReport2026.swift`, which is gener
 ## Data sources and attribution
 
 - **Powered by [Global Fishing Watch](https://globalfishingwatch.org/).** The app uses the GFW API v3: vessel identity search and `public-global-port-visits-events`. GFW data is used under GFW's terms and attribution requirements.
+- **News attention:** Google News RSS search (`news.google.com/rss/search`), English only, cached for 24 hours. SeaUs only counts and links headlines; it doesn't treat their content as data.
 - **Live AIS from Open Waters (`ais.openwaters.io`)** (`wss://ais.openwaters.io/v0/stream`, aisstream-compatible), received by coastal stations.
 - **Ship list:** the 159 maritime livestock carriers in Appendix 1 of [The Global Livestock Fleet (2026)](https://www.animal-welfare-foundation.org/files/user_upload/GlobalLivestockFleetReport2026-EN.pdf) by Robin des Bois, Animal Welfare Foundation and Tierschutzbund Zürich. Every IMO was checked: valid check digit, matches the ship's profile in the report, and cross-checked with GFW. 150 are found in GFW and 9 are not.
 
@@ -98,6 +100,7 @@ The 159 report ships live in `SeaUs/SeaUs/FleetReport2026.swift`, which is gener
 - **Live AIS is coastal only.** "Not heard" doesn't mean at sea, and the open ocean and some regions have no coverage.
 - **AIS gaps ("went dark")** aren't decoded yet. The dataset name works, but it returned no events for our test ship, so its fields are unverified.
 - **The ship list depends on an NGO report.** Ships missing from it are invisible to SeaUs. 9 of its 159 IMOs aren't in GFW at all, and several more haven't sent AIS under their IMO for years.
+- **"No news found" isn't proof a ship is ignored.** It means no English Google News results. Local-language coverage, NGO alerts and authority action can be missed. Ship names are often ordinary words, so headlines are shown for a person to judge. Google News RSS isn't an official API and could change. GDELT, a multilingual alternative, rate-limited every request during testing, so it isn't used yet.
 - **"Held" doesn't mean stranded.** Many long stops are at discharge ports, where the animals may already be off the ship.
 - **The thresholds are guesses.** 7 days held and 21 days voyage are rough, informed by past strandings, not official standards.
 - **Loading countries are a default guess for each ship.** The Indonesian domestic carriers get no voyage clock.

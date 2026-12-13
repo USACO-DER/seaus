@@ -10,7 +10,7 @@ struct ContentView: View {
     @State private var showActivity = true
 
     enum Filter: String, CaseIterable, Identifiable {
-        case all = "All", alerts = "Alerts", live = "Heard live"
+        case all = "All", alerts = "Alerts", noNews = "Flagged, no news", live = "Heard live"
         var id: Self { self }
     }
 
@@ -23,6 +23,7 @@ struct ContentView: View {
             switch filter {
             case .all: return matchesSearch
             case .alerts: return matchesSearch && (model.statuses[ship.id]?.hasWarning ?? false)
+            case .noNews: return matchesSearch && model.isFlaggedWithoutNews(ship.id)
             case .live: return matchesSearch && model.live.positions[ship.id] != nil
             }
         }
@@ -39,7 +40,8 @@ struct ContentView: View {
         NavigationSplitView {
             List(shownShips, selection: $selection) { ship in
                 ShipRow(ship: ship, status: model.statuses[ship.id], error: model.errors[ship.id],
-                        heardLive: model.live.positions[ship.id]?.heard)
+                        heardLive: model.live.positions[ship.id]?.heard,
+                        noNews: model.isFlaggedWithoutNews(ship.id))
             }
             .searchable(text: $search, prompt: "Ship name or IMO")
             .navigationTitle("SeaUs")
@@ -121,6 +123,7 @@ struct ShipRow: View {
     let status: ShipStatus?
     let error: String?
     let heardLive: Date?
+    let noNews: Bool
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -146,6 +149,9 @@ struct ShipRow: View {
                         Chip(text: "Held \(Int(held.stayDays)) d", icon: "exclamationmark.triangle.fill", color: .red)
                     } else if status?.alerts.contains(where: { $0.kind == .longVoyage }) == true {
                         Chip(text: "Long voyage", icon: "clock.fill", color: .orange)
+                    }
+                    if noNews {
+                        Chip(text: "No news", icon: "newspaper", color: .purple)
                     }
                     if let heardLive {
                         // Re-render every 30 s so "Live 2 minutes ago" stays true.
