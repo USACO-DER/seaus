@@ -6,12 +6,30 @@ struct ContentView: View {
     @State private var statuses: [String: ShipStatus] = [:]
     @State private var errors: [String: String] = [:]
     @State private var selection: LivestockShip.ID?
+    @State private var search = ""
+
+    /// Ships with alerts first (longest away at the top), then other loaded
+    /// ships, then ships still loading, then ships GFW couldn't find.
+    private var sortedShips: [LivestockShip] {
+        let q = search.trimmingCharacters(in: .whitespaces).lowercased()
+        let filtered = q.isEmpty ? LivestockShip.all : LivestockShip.all.filter {
+            $0.name.lowercased().contains(q) || $0.imo.contains(q)
+        }
+        func rank(_ s: LivestockShip) -> (Int, Double) {
+            if errors[s.id] != nil { return (4, 0) }
+            guard let st = statuses[s.id] else { return (3, 0) }
+            let days = st.daysSinceLoadingDeparture ?? -1
+            return (st.hasWarning ? 0 : (st.voyage != nil ? 1 : 2), -days)
+        }
+        return filtered.sorted { rank($0) < rank($1) || (rank($0) == rank($1) && $0.name < $1.name) }
+    }
 
     var body: some View {
         NavigationSplitView {
-            List(LivestockShip.all, selection: $selection) { ship in
+            List(sortedShips, selection: $selection) { ship in
                 ShipRow(ship: ship, status: statuses[ship.id], error: errors[ship.id])
             }
+            .searchable(text: $search, prompt: "Ship name or IMO")
             .navigationTitle("SeaUs")
             .safeAreaInset(edge: .top) { header }
             .refreshable { await loadAll() }
@@ -37,19 +55,44 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text("After the Headlines").font(.headline)
             Text("Days at sea for every livestock ship").font(.caption).foregroundStyle(.secondary)
+            Text(summary).font(.caption2).foregroundStyle(.secondary).monospacedDigit()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal)
         .padding(.vertical, 6)
     }
 
+    private var summary: String {
+        let alerts = statuses.values.filter(\.hasWarning).count
+        return "\(statuses.count + errors.count) of \(LivestockShip.all.count) checked · \(alerts) with alerts · \(errors.count) not found in GFW or failed"
+    }
+
+    /// Loads every ship, a few at a time so 159 ships don't take minutes
+    /// but we also don't flood the GFW API.
     private func loadAll() async {
-        for ship in LivestockShip.all {
-            do {
-                statuses[ship.id] = try await ShipStatus.load(ship: ship)
-                errors[ship.id] = nil
-            } catch {
-                errors[ship.id] = error.localizedDescription
+        let ships = LivestockShip.all
+        let maxConcurrent = 8
+        await withTaskGroup(of: (String, Result<ShipStatus, Error>).self) { group in
+            var next = 0
+            func enqueue() {
+                guard next < ships.count else { return }
+                let ship = ships[next]
+                next += 1
+                group.addTask { @MainActor in
+                    do { return (ship.id, .success(try await ShipStatus.load(ship: ship))) }
+                    catch { return (ship.id, .failure(error)) }
+                }
+            }
+            for _ in 0..<maxConcurrent { enqueue() }
+            for await (id, result) in group {
+                switch result {
+                case .success(let status):
+                    statuses[id] = status
+                    errors[id] = nil
+                case .failure(let error):
+                    errors[id] = error.localizedDescription
+                }
+                enqueue()
             }
         }
     }

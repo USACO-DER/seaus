@@ -8,8 +8,15 @@ struct GFWClient {
         comps.queryItems = query
         var req = URLRequest(url: comps.url!)
         req.setValue("Bearer \(Secrets.gfwToken)", forHTTPHeaderField: "Authorization")
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        var (data, resp) = try await URLSession.shared.data(for: req)
+        var code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        // Retry once on errors that have proven transient when loading the whole
+        // fleet (a 422 for Darla succeeded on retry), rate limits and server errors.
+        if code == 422 || code == 429 || code >= 500 {
+            try await Task.sleep(for: .seconds(2))
+            (data, resp) = try await URLSession.shared.data(for: req)
+            code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        }
         guard code == 200 else {
             let body = String(data: data, encoding: .utf8) ?? ""
             throw NSError(domain: "GFW", code: code,

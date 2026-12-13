@@ -42,10 +42,15 @@ struct PortVisitEvent: Decodable, Identifiable {
 }
 
 enum GFWDate {
-    static func parse(_ s: String) -> Date {
+    // Formatters are expensive to create; with 159 ships we parse thousands of dates.
+    private static let iso: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f.date(from: s) ?? .distantPast
+        return f
+    }()
+
+    static func parse(_ s: String) -> Date {
+        iso.date(from: s) ?? .distantPast
     }
 
     /// "YYYY-MM-DD" in UTC, the format GFW expects for start-date / end-date.
