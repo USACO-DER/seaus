@@ -13,25 +13,34 @@ struct LivestockShip: Identifiable, Hashable {
     var id: String { imo }
 
     /// Common live-export countries. A guess: tune per ship when you know its trade.
+    /// COL, SOM (Berbera), SDN (Suakin) and DJI added after a full-fleet run showed
+    /// ships loading there were otherwise flagged as "held" or never got a voyage.
+    /// IDN deliberately excluded: the Camara Nusantara ships run domestic Indonesian
+    /// routes, so it would make every stop look like a loading port.
     static let defaultLoadingCountries: Set<String> = [
-        "URY", "BRA", "ROU", "ESP", "FRA", "IRL", "PRT", "HRV", "AUS"
+        "URY", "BRA", "ROU", "ESP", "FRA", "IRL", "PRT", "HRV", "AUS",
+        "COL", "SOM", "SDN", "DJI"
     ]
 }
 
 extension LivestockShip {
-    static let all: [LivestockShip] = [
-        LivestockShip(name: "SPIRIDON II", imo: "7311329",
-                      gfwVesselId: "d0143ae6c-c63e-287c-5ded-643fb9d8b476"),
-
-        // PLACEHOLDER: add ships from the Global Livestock Fleet Report 2026.
-        // Use only IMO numbers copied from the report. Leave gfwVesselId nil and
-        // the app looks it up by IMO. Example shape (not a real entry):
-        // LivestockShip(name: "<SHIP NAME FROM REPORT>", imo: "<IMO FROM REPORT>"),
-        // LivestockShip(name: "<SHIP NAME>", imo: "<IMO>", loadingCountries: ["AUS"]),
+    /// GFW vessel IDs we have already verified by hand (skips a search request).
+    static let knownVesselIds: [String: String] = [
+        "7311329": "d0143ae6c-c63e-287c-5ded-643fb9d8b476",   // Spiridon II (Togo flag, 2019-now)
     ]
 
+    /// Every ship we track: the 159 carriers from the NGO fleet report (FleetReport2026.swift).
+    /// To add a ship not in the report: append LivestockShip(name:imo:) here, using a real IMO.
+    static let all: [LivestockShip] = fleetReport2026.map { ship in
+        var s = ship
+        s.gfwVesselId = knownVesselIds[ship.imo]
+        return s
+    }
+
+    static let spiridon = all.first { $0.imo == "7311329" }!
+
     /// The window replayed for the 2025 Spiridon II stranding.
-    static let spiridonReplay = (ship: all[0], from: "2025-08-01", to: "2026-01-20")
+    static let spiridonReplay = (ship: spiridon, from: "2025-08-01", to: "2026-01-20")
 }
 
 // MARK: - Vessel search (IMO -> GFW vessel ID)
@@ -46,6 +55,7 @@ nonisolated struct VesselSearchResponse: Decodable {
 
     struct Identity: Decodable {
         let id: String
+        let imo: String?
         let ssvid: String?
         let shipname: String?
         let flag: String?
@@ -66,8 +76,11 @@ actor VesselResolver {
             URLQueryItem(name: "query", value: imo),
             URLQueryItem(name: "datasets[0]", value: "public-global-vessel-identity:latest")
         ])
+        // Search is free text, so it can return other ships; keep only identities
+        // that report exactly this IMO.
         let identities = try JSONDecoder().decode(VesselSearchResponse.self, from: data)
             .entries.flatMap(\.selfReportedInfo)
+            .filter { $0.imo == imo }
         // ISO8601 strings in the same format sort chronologically.
         let current = identities.max { ($0.transmissionDateTo ?? "") < ($1.transmissionDateTo ?? "") }
         if let current { cache[imo] = current }
