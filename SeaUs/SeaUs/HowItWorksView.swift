@@ -32,6 +32,10 @@ struct HowItWorksView: View {
                          title: "Right now",
                          text: "Live position, speed, crew-reported destination and draught, heard by coastal receivers around each ship's last known port. Coverage found in: \(LiveAIS.coveredAreas.joined(separator: ", ")).",
                          source: "Open Waters live AIS")
+                StepCard(number: 5, icon: "newspaper",
+                         title: "Who is paying attention",
+                         text: "For every flagged ship, SeaUs searches the news for the ship's name with a livestock word. A ship that looks stuck but has no news coverage may be in a blind spot.",
+                         source: "Google News search (English, last 12 months)")
 
                 GroupBox {
                     VStack(alignment: .leading, spacing: 6) {
@@ -55,6 +59,7 @@ struct HowItWorksView: View {
                         Text("• The last ~3 days of port visits (Global Fishing Watch delay).")
                         Text("• Live positions far from coastal receivers. No coverage found in the \(LiveAIS.noCoverage.joined(separator: ", ")).")
                         Text("• Ships not in the NGO report, or the 9 report ships missing from Global Fishing Watch.")
+                        Text("• News in other languages, NGO alerts or authority action. \"No news found\" means no English Google News results, not proof nobody is acting.")
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -171,6 +176,7 @@ struct ActivityLogView: View {
         case .ship: "ferry"
         case .alert: "exclamationmark.triangle.fill"
         case .live: "dot.radiowaves.left.and.right"
+        case .news: "newspaper"
         case .error: "questionmark.circle"
         }
     }
@@ -181,6 +187,7 @@ struct ActivityLogView: View {
         case .ship: .secondary
         case .alert: .red
         case .live: .green
+        case .news: .purple
         case .error: .orange
         }
     }

@@ -4,7 +4,7 @@ import Foundation
 /// that narrates each step (useful for seeing what SeaUs is doing as it runs).
 @Observable final class FleetModel {
     struct LogEntry: Identifiable {
-        enum Kind { case step, ship, alert, live, error }
+        enum Kind { case step, ship, alert, live, news, error }
         let id = UUID()
         let date: Date
         let kind: Kind
@@ -17,11 +17,18 @@ import Foundation
     private(set) var checked = 0
     private(set) var log: [LogEntry] = []
     let live = LiveAIS()
+    let news = NewsWatch()
 
     private var mmsiByIMO: [String: Int] = [:]
 
     init() {
         live.log = { [weak self] text in self?.add(.live, text) }
+        news.log = { [weak self] text in self?.add(.news, text) }
+    }
+
+    /// Flagged ships with a completed news check that found nothing.
+    func isFlaggedWithoutNews(_ imo: String) -> Bool {
+        (statuses[imo]?.hasWarning ?? false) && (news.results[imo]?.articles.isEmpty ?? false)
     }
 
     var total: Int { LivestockShip.all.count }
@@ -83,6 +90,12 @@ import Foundation
         let boxes = LiveAIS.boxes(around: spots)
         add(.step, "Step 4: Listening for live AIS from \(watch.count) ships via Open Waters, in \(boxes.count) areas around their last known ports. Ships away from a coastal receiver won't be heard.")
         live.start(watching: watch, boxes: boxes)
+
+        let flagged = ships.filter { statuses[$0.imo]?.hasWarning ?? false }
+        add(.step, "Step 5: Checking news attention for the \(flagged.count) flagged ships (Google News, English, last 12 months). A flagged ship with no news may be in a blind spot.")
+        await news.check(flagged)
+        let silent = flagged.filter { isFlaggedWithoutNews($0.imo) }.count
+        add(.step, "News check done: \(silent) of \(flagged.count) flagged ships have no English-language news coverage found.")
     }
 
     private func narrate(_ s: ShipStatus) {

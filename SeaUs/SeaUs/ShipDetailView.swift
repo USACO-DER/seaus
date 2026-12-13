@@ -45,6 +45,7 @@ struct ShipDetailView: View {
                     if isReplay { replayBanner(status) }
                     countBlock(status)
                     alertsCard(status)
+                    if !isReplay { newsCard(status) }
                     if !isReplay { liveCard }
                     cargoCard(status)
                     Card(title: "Where it has been", icon: "map", source: "Global Fishing Watch port visits; live dot: Open Waters") {
@@ -148,6 +149,44 @@ struct ShipDetailView: View {
                 ForEach(status.alerts.filter { !$0.isWarning }) { note in
                     Label(note.message, systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
                 }
+            }
+        }
+    }
+
+    private func newsCard(_ status: ShipStatus) -> some View {
+        Card(title: "News attention", icon: "newspaper",
+             source: "Google News search: \"\(ship.name)\" + livestock/cattle/sheep, English, last 12 months. Names can be common words, so check the headlines.") {
+            if let result = model.news.results[ship.id] {
+                VStack(alignment: .leading, spacing: 6) {
+                    if result.articles.isEmpty {
+                        Text(status.hasWarning
+                             ? "No news coverage found while SeaUs flags this ship. It may be in a blind spot."
+                             : "No news coverage found.")
+                            .bold().foregroundStyle(status.hasWarning ? .purple : .primary)
+                        Text("No English Google News results. Local-language coverage, NGO alerts or authority action may still exist.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    } else {
+                        Text("\(result.articles.count) article\(result.articles.count == 1 ? "" : "s") found").bold()
+                        ForEach(result.articles.prefix(3)) { article in
+                            VStack(alignment: .leading, spacing: 1) {
+                                if let url = URL(string: article.link) {
+                                    Link(article.title, destination: url)
+                                } else {
+                                    Text(article.title)
+                                }
+                                Text("\(article.source)\(article.date.map { " · " + GFWDate.text($0) } ?? "")")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    Text("Checked \(result.checked.formatted(.relative(presentation: .named))).")
+                        .font(.caption2).foregroundStyle(.tertiary)
+                }
+            } else if status.hasWarning {
+                Text(model.news.isChecking ? "Checking the news…" : "Not checked yet (runs after the fleet check).")
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("SeaUs only checks the news for flagged ships.").foregroundStyle(.secondary)
             }
         }
     }
