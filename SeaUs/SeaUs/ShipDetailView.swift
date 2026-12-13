@@ -156,8 +156,10 @@ struct ShipDetailView: View {
         Card(title: "Right now: live AIS", icon: "dot.radiowaves.left.and.right", source: "Open Waters coastal AIS receivers") {
             if let p = livePosition {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Heard \(p.heard.formatted(.relative(presentation: .named))) at \(String(format: "%.3f, %.3f", p.lat, p.lon))")
-                        .bold()
+                    TimelineView(.periodic(from: .now, by: 30)) { _ in
+                        Text("Heard \(p.heard.formatted(.relative(presentation: .named))) at \(String(format: "%.3f, %.3f", p.lat, p.lon))")
+                            .bold()
+                    }
                     Text("\(String(format: "%.1f", p.speedKnots ?? 0)) knots · \(p.navStatusText)")
                     if let info = model.live.statics[ship.id] {
                         Text("Crew-reported destination: \(info.destination ?? "–")\(info.eta.map { ", ETA \($0)" } ?? "")")

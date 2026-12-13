@@ -44,6 +44,7 @@ struct ContentView: View {
             .searchable(text: $search, prompt: "Ship name or IMO")
             .navigationTitle("SeaUs")
             .safeAreaInset(edge: .top) { header }
+            .safeAreaInset(edge: .bottom, spacing: 0) { FooterView() }
             .toolbar {
                 ToolbarItem {
                     Button("How it works", systemImage: "questionmark.circle") { selection = nil }
@@ -75,7 +76,6 @@ struct ContentView: View {
             ActivityLogView(model: model)
                 .inspectorColumnWidth(min: 260, ideal: 320, max: 420)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { FooterView() }
         .frame(minWidth: 1000, minHeight: 620)
         .task { await model.loadAll() }
     }
@@ -104,6 +104,7 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal)
         .padding(.vertical, 6)
+        .background(.bar)   // keeps scrolling rows from drawing over the header
     }
 }
 
@@ -128,7 +129,10 @@ struct ShipRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(ship.name).bold()
-                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                if let flag = status?.flag {
+                    Text("Flag: \(Countries.name(flag))").font(.caption2).foregroundStyle(.tertiary)
+                }
                 HStack(spacing: 6) {
                     if let held = status?.voyage?.stops.filter(\.heldTooLong).max(by: { $0.stayDays < $1.stayDays }) {
                         Chip(text: "Held \(Int(held.stayDays)) d", icon: "exclamationmark.triangle.fill", color: .red)
@@ -136,8 +140,11 @@ struct ShipRow: View {
                         Chip(text: "Long voyage", icon: "clock.fill", color: .orange)
                     }
                     if let heardLive {
-                        Chip(text: "Live \(heardLive.formatted(.relative(presentation: .named)))",
-                             icon: "dot.radiowaves.left.and.right", color: .green)
+                        // Re-render every 30 s so "Live 2 minutes ago" stays true.
+                        TimelineView(.periodic(from: .now, by: 30)) { _ in
+                            Chip(text: "Live \(heardLive.formatted(.relative(presentation: .named)))",
+                                 icon: "dot.radiowaves.left.and.right", color: .green)
+                        }
                     }
                 }
             }
@@ -149,9 +156,9 @@ struct ShipRow: View {
         if let error { return error.contains("No GFW vessel") ? "Not found in Global Fishing Watch" : error }
         guard let status else { return "Checking…" }
         if let v = status.voyage {
-            return "since leaving \(v.loadingPort.capitalized), \(Countries.name(v.loadingCountry)) · flag \(Countries.name(status.flag))"
+            return "since leaving \(v.loadingPort.capitalized), \(Countries.name(v.loadingCountry))"
         }
-        return "No live-export departure in \(Int(ShipStatus.lookbackDays)) days · flag \(Countries.name(status.flag))"
+        return "No live-export departure in \(Int(ShipStatus.lookbackDays)) days"
     }
 }
 
@@ -163,6 +170,8 @@ struct Chip: View {
     var body: some View {
         Label(text, systemImage: icon)
             .font(.caption2.bold())
+            .lineLimit(1)
+            .fixedSize()
             .foregroundStyle(color)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(color.opacity(0.12), in: Capsule())
