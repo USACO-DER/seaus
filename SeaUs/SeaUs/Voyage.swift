@@ -93,6 +93,8 @@ struct Voyage {
     let loadingPort: String
     let loadingCountry: String
     let departure: Date
+    /// How long the ship stayed at the loading port (when animals are normally loaded).
+    let loadingStayDays: Double
     let loadingLat: Double?
     let loadingLon: Double?
     let stops: [VoyageStop]
@@ -114,7 +116,7 @@ struct Voyage {
                        lat: e.position?.lat, lon: e.position?.lon)
         }
         return Voyage(shipName: shipName, loadingPort: load.placeName, loadingCountry: load.country,
-                      departure: departure, loadingLat: load.position?.lat, loadingLon: load.position?.lon,
+                      departure: departure, loadingStayDays: load.stayDays, loadingLat: load.position?.lat, loadingLon: load.position?.lon,
                       stops: Array(stops))
     }
 }

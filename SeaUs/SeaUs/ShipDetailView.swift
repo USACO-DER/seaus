@@ -1,11 +1,12 @@
 import SwiftUI
 import MapKit
 
-/// One ship: status, alerts, a map of stops and the voyage timeline.
+/// One ship, top to bottom as a story: the count, the alerts and why they
+/// matter, what we hear live, cargo clues, the map and the full timeline.
 /// For Spiridon II a "2025 replay" mode re-runs the logic on the stranding window.
 struct ShipDetailView: View {
     let ship: LivestockShip
-    let current: ShipStatus?
+    let model: FleetModel
 
     enum Mode: String, CaseIterable, Identifiable {
         case now = "Now"
@@ -19,31 +20,48 @@ struct ShipDetailView: View {
     @State private var debugJSON: DebugJSON?
 
     private var hasReplay: Bool { ship.id == LivestockShip.spiridonReplay.ship.id }
-    private var shown: ShipStatus? { mode == .now ? current : replay }
+    private var isReplay: Bool { mode == .replay }
+    private var shown: ShipStatus? { isReplay ? replay : model.statuses[ship.id] }
+    private var livePosition: LivePosition? { isReplay ? nil : model.live.positions[ship.id] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if hasReplay {
-                Picker("View", selection: $mode) {
-                    ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                titleBlock
 
-            if let status = shown {
-                StatusHeader(status: status, isReplay: mode == .replay)
-                StopsMap(voyage: status.voyage)
-                    .frame(minHeight: 220)
-                TimelineList(voyage: status.voyage)
-            } else if mode == .replay, let replayError {
-                Text("Error: \(replayError)").foregroundStyle(.red)
-            } else {
-                ProgressView("Loading port visits…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if hasReplay {
+                    Picker("View", selection: $mode) {
+                        ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+
+                if let error = model.errors[ship.id], !isReplay {
+                    Card(title: "Not found", icon: "questionmark.circle", source: "Global Fishing Watch vessel search") {
+                        Text("\(error). The IMO is valid and matches the NGO report, but Global Fishing Watch has no ship with it, so SeaUs can't track this one.")
+                    }
+                } else if let status = shown {
+                    if isReplay { replayBanner(status) }
+                    countBlock(status)
+                    alertsCard(status)
+                    if !isReplay { liveCard }
+                    cargoCard(status)
+                    Card(title: "Where it has been", icon: "map", source: "Global Fishing Watch port visits; live dot: Open Waters") {
+                        StopsMap(voyage: status.voyage, live: livePosition)
+                            .frame(height: 320)
+                    }
+                    timelineCard(status)
+                } else if isReplay, let replayError {
+                    Text("Error: \(replayError)").foregroundStyle(.red)
+                } else {
+                    ProgressView("Asking Global Fishing Watch for port visits…")
+                        .frame(maxWidth: .infinity, minHeight: 200)
+                }
             }
+            .padding(20)
+            .frame(maxWidth: 900, alignment: .leading)
         }
-        .padding()
         .navigationTitle(ship.name)
         .toolbar {
             Menu("Debug", systemImage: "curlybraces") {
@@ -57,7 +75,7 @@ struct ShipDetailView: View {
         }
         .sheet(item: $debugJSON) { DebugJSONView(item: $0) }
         .task(id: mode) {
-            guard mode == .replay, replay == nil else { return }
+            guard isReplay, replay == nil else { return }
             let r = LivestockShip.spiridonReplay
             do {
                 replay = try await ShipStatus.load(ship: ship,
@@ -69,10 +87,159 @@ struct ShipDetailView: View {
         }
     }
 
+    // MARK: Sections
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(ship.name).font(.largeTitle.bold())
+            Text("IMO \(ship.imo) · flag \(Countries.name(shown?.flag)) · listed in the Global Livestock Fleet Report 2026")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func replayBanner(_ status: ShipStatus) -> some View {
+        Card(title: "Replay of a real stranding", icon: "clock.arrow.circlepath", source: "Global Fishing Watch, Aug 2025 – Jan 2026") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("In 2025 the Spiridon II carried about 2,900 cattle from Uruguay to Türkiye and was held off the Turkish coast for weeks. This runs today's SeaUs logic on the data from that time.")
+                if let flagged = status.voyage?.firstHeldAlert {
+                    Label("SeaUs would have flagged this on \(GFWDate.text(flagged, time: true))",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.headline).foregroundStyle(.red)
+                }
+            }
+        }
+    }
+
+    private func countBlock(_ status: ShipStatus) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let v = status.voyage, let days = status.daysSinceLoadingDeparture {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("\(Int(days))").font(.system(size: 56, weight: .bold)).monospacedDigit()
+                        .foregroundStyle(status.hasWarning ? .red : .primary)
+                    Text("days since it left \(v.loadingPort.capitalized), \(Countries.name(v.loadingCountry))")
+                        .font(.title2)
+                }
+                Text("Day 0 = \(GFWDate.text(v.departure, time: true)), the end of its last port visit in a live-export country\(isReplay ? " (counted to \(GFWDate.text(status.asOf)))" : ""). This is NOT proof animals are on board.")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else {
+                Text("No departure from a live-export country in this window")
+                    .font(.title2)
+                Text("SeaUs only starts the clock when a ship leaves one of: \(ship.loadingCountries.sorted().map(Countries.name).joined(separator: ", ")).")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Text(stateText(status)).font(.callout)
+        }
+    }
+
+    private func alertsCard(_ status: ShipStatus) -> some View {
+        Card(title: "Alerts", icon: "exclamationmark.triangle", source: "SeaUs rules applied to Global Fishing Watch data") {
+            VStack(alignment: .leading, spacing: 8) {
+                let warnings = status.alerts.filter(\.isWarning)
+                if warnings.isEmpty {
+                    Label("No alerts", systemImage: "checkmark.circle").foregroundStyle(.green)
+                }
+                ForEach(warnings) { alert in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(alert.message, systemImage: "exclamationmark.circle.fill")
+                            .foregroundStyle(.red).bold()
+                        Text(why(alert.kind)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(status.alerts.filter { !$0.isWarning }) { note in
+                    Label(note.message, systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var liveCard: some View {
+        Card(title: "Right now: live AIS", icon: "dot.radiowaves.left.and.right", source: "Open Waters coastal AIS receivers") {
+            if let p = livePosition {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Heard \(p.heard.formatted(.relative(presentation: .named))) at \(String(format: "%.3f, %.3f", p.lat, p.lon))")
+                        .bold()
+                    Text("\(String(format: "%.1f", p.speedKnots ?? 0)) knots · \(p.navStatusText)")
+                    if let info = model.live.statics[ship.id] {
+                        Text("Crew-reported destination: \(info.destination ?? "–")\(info.eta.map { ", ETA \($0)" } ?? "")")
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Not heard live yet.").bold()
+                    Text("Open Waters only hears ships near its coastal receivers. SeaUs listens around each ship's last known port; coverage found in \(LiveAIS.coveredAreas.joined(separator: ", ")), none in \(LiveAIS.noCoverage.joined(separator: ", ")). Not heard does not mean at sea.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func cargoCard(_ status: ShipStatus) -> some View {
+        let clues = CargoClues.make(status: status, heardLive: livePosition != nil, info: model.live.statics[ship.id],
+                                    draughts: model.live.draughts[ship.id] ?? [], includeLive: !isReplay)
+        return Card(title: "Cargo clues", icon: "magnifyingglass", source: "No public data shows cargo. These are clues, not proof.") {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(clues) { clue in
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: clue.icon).frame(width: 20).foregroundStyle(.tint)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(clue.title).bold()
+                            Text(clue.detail).font(.callout)
+                            Text(clue.source).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func timelineCard(_ status: ShipStatus) -> some View {
+        Card(title: "Voyage timeline", icon: "list.bullet", source: "Global Fishing Watch port visits") {
+            VStack(alignment: .leading, spacing: 6) {
+                if let v = status.voyage {
+                    TimelineRow(day: "Day 0", place: "Left \(v.loadingPort.capitalized) (\(Countries.name(v.loadingCountry)))",
+                                stay: String(format: "loaded? stayed %.1f days", v.loadingStayDays), highlight: false)
+                    ForEach(v.stops) { stop in
+                        Divider()
+                        TimelineRow(day: String(format: "Day %.1f", stop.arrivedDay),
+                                    place: "\(stop.port.capitalized) (\(Countries.name(stop.country)))",
+                                    stay: String(format: "stayed %.1f days", stop.stayDays),
+                                    highlight: stop.heldTooLong)
+                    }
+                    if v.stops.isEmpty {
+                        Text("No port stops since leaving.").foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text("No voyage to show.").foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    // MARK: Helpers
+
+    private func why(_ kind: ShipAlert.Kind) -> String {
+        switch kind {
+        case .held: "A stop of \(Int(VoyageStop.heldThresholdDays))+ days outside live-export countries. Stranded ships, like the Spiridon II in 2025, sat outside ports for weeks. It can also be normal unloading or repairs."
+        case .longVoyage: "\(Int(ShipStatus.longVoyageDays))+ days since leaving a live-export country. Most livestock voyages are shorter; every extra day is more time animals may be on board."
+        case .note: ""
+        }
+    }
+
+    private func stateText(_ status: ShipStatus) -> String {
+        switch status.state {
+        case .inPort(let port, let country, let since):
+            "Latest data: in port at \(port.capitalized) (\(Countries.name(country))) since \(GFWDate.text(since))."
+        case .noVisitSince(let port, let country, let left):
+            "Latest data: left \(port.capitalized) (\(Countries.name(country))) on \(GFWDate.text(left)); no port visit since (at sea, or not received)."
+        case .noData:
+            "No port visits in the data window."
+        }
+    }
+
     // MARK: Debug
 
     private var window: (from: String, to: String) {
-        if mode == .replay { return (LivestockShip.spiridonReplay.from, LivestockShip.spiridonReplay.to) }
+        if isReplay { return (LivestockShip.spiridonReplay.from, LivestockShip.spiridonReplay.to) }
         let now = Date.now
         return (GFWDate.day(now.addingTimeInterval(-ShipStatus.lookbackDays * 86400)),
                 GFWDate.day(now.addingTimeInterval(86400)))
@@ -103,51 +270,42 @@ struct ShipDetailView: View {
     }
 }
 
-// MARK: - Status header
+// MARK: - Building blocks
 
-struct StatusHeader: View {
-    let status: ShipStatus
-    let isReplay: Bool
+/// A titled section that always names where its data comes from.
+struct Card<Content: View>: View {
+    let title: String
+    let icon: String
+    let source: String
+    @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let v = status.voyage {
-                Text("Left \(v.loadingPort) (\(v.loadingCountry)) on \(GFWDate.text(v.departure, time: true))")
-                if let days = status.daysSinceLoadingDeparture {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("\(days, specifier: "%.1f") days since leaving loading port")
-                            .font(.title3).bold().monospacedDigit()
-                        if isReplay {
-                            Text("(as of \(GFWDate.text(status.asOf)))")
-                                .font(.callout).foregroundStyle(.secondary)
-                        }
-                    }
-                }
+        GroupBox {
+            VStack(alignment: .leading, spacing: 8) {
+                content
+                Text(source).font(.caption2).foregroundStyle(.tertiary)
             }
-            Text(stateText).foregroundStyle(.secondary)
-
-            if isReplay, let flagged = status.voyage?.firstHeldAlert {
-                Label("SeaUs would have flagged this on \(GFWDate.text(flagged, time: true))",
-                      systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red).bold()
-            }
-
-            ForEach(status.alerts) { alert in
-                Label(alert.message, systemImage: alert.isWarning ? "exclamationmark.circle.fill" : "info.circle")
-                    .foregroundStyle(alert.isWarning ? .red : .secondary)
-                    .font(.callout)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            Label(title, systemImage: icon).font(.headline)
         }
     }
+}
 
-    private var stateText: String {
-        switch status.state {
-        case .inPort(let port, let country, let since):
-            return "In port at \(port) (\(country)) since \(GFWDate.text(since)), as far as GFW data shows"
-        case .noVisitSince(let port, let country, let left):
-            return "No port visit recorded since leaving \(port) (\(country)) on \(GFWDate.text(left)): at sea, or AIS not received"
-        case .noData:
-            return "No port visits in the data window"
+struct TimelineRow: View {
+    let day: String
+    let place: String
+    let stay: String
+    let highlight: Bool
+
+    var body: some View {
+        HStack {
+            Text(day).monospacedDigit().frame(width: 80, alignment: .leading)
+            Text(place)
+            Spacer()
+            Text(stay)
+                .foregroundStyle(highlight ? .red : .secondary)
+                .bold(highlight)
         }
     }
 }
@@ -156,52 +314,36 @@ struct StatusHeader: View {
 
 struct StopsMap: View {
     let voyage: Voyage?
+    let live: LivePosition?
     private var stops: [VoyageStop] { voyage?.stops ?? [] }
 
     var body: some View {
         Map {
             if let v = voyage, let lat = v.loadingLat, let lon = v.loadingLon {
-                Marker("Loaded: \(v.loadingPort)", systemImage: "arrow.up.right",
+                Marker("Left: \(v.loadingPort.capitalized)", systemImage: "arrow.up.right",
                        coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon))
                     .tint(.green)
             }
             ForEach(stops) { stop in
                 if let lat = stop.lat, let lon = stop.lon {
-                    Marker("\(stop.port) · \(stop.stayDays, specifier: "%.1f")d",
+                    Marker("\(stop.port.capitalized) · \(stop.stayDays, specifier: "%.1f")d",
                            systemImage: stop.heldTooLong ? "exclamationmark" : "ferry",
                            coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon))
                         .tint(stop.heldTooLong ? .red : .blue)
                 }
             }
+            if let live {
+                Marker("Live now", systemImage: "dot.radiowaves.left.and.right",
+                       coordinate: CLLocationCoordinate2D(latitude: live.lat, longitude: live.lon))
+                    .tint(.purple)
+            }
         }
         .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay {
-            if stops.isEmpty {
-                Text("No stops since leaving the loading port").padding(6).background(.thinMaterial, in: Capsule())
+        .overlay(alignment: .top) {
+            if stops.isEmpty && live == nil {
+                Text("No stops since leaving the loading port").padding(6).background(.thinMaterial, in: Capsule()).padding(8)
             }
         }
-    }
-}
-
-// MARK: - Timeline
-
-struct TimelineList: View {
-    let voyage: Voyage?
-
-    var body: some View {
-        List(voyage?.stops ?? []) { stop in
-            HStack {
-                Text("Day \(stop.arrivedDay, specifier: "%.1f")")
-                    .monospacedDigit()
-                    .frame(width: 80, alignment: .leading)
-                Text("\(stop.port) (\(stop.country))")
-                Spacer()
-                Text("stayed \(stop.stayDays, specifier: "%.1f") days")
-                    .foregroundStyle(stop.heldTooLong ? .red : .secondary)
-                    .bold(stop.heldTooLong)
-            }
-        }
-        .frame(minHeight: 150)
     }
 }
 
