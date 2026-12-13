@@ -36,9 +36,8 @@ struct HowItWorksView: View {
                 GroupBox {
                     VStack(alignment: .leading, spacing: 6) {
                         if model.isLoading {
-                            ProgressView(value: Double(model.checked), total: Double(model.total)) {
-                                Text("Checking ship \(model.checked) of \(model.total) with Global Fishing Watch…")
-                            }
+                            Text("Checking ship \(model.checked) of \(model.total) with Global Fishing Watch…")
+                            FleetProgressBar(fraction: Double(model.checked) / Double(max(model.total, 1)))
                         } else {
                             Label("\(model.statuses.count) ships checked, \(model.alertCount) with alerts, \(model.errors.count) not found in GFW.",
                                   systemImage: "checkmark.circle")
@@ -91,6 +90,28 @@ struct StepCard: View {
     }
 }
 
+/// A progress bar drawn purely in SwiftUI. On macOS, ProgressView is backed by a
+/// native NSProgressIndicator; updating it ~159 times in a few seconds while it
+/// was swapped in and out of the layout triggered an AppKit constraint-loop crash
+/// ("more Update Constraints in Window passes than there are views").
+struct FleetProgressBar: View {
+    let fraction: Double
+
+    var body: some View {
+        Capsule()
+            .fill(.quaternary)
+            .overlay(alignment: .leading) {
+                Capsule()
+                    .fill(.tint)
+                    .scaleEffect(x: min(max(fraction, 0), 1), y: 1, anchor: .leading)
+            }
+            .frame(height: 6)
+            .accessibilityElement()
+            .accessibilityLabel("Fleet check progress")
+            .accessibilityValue("\(Int(fraction * 100)) percent")
+    }
+}
+
 /// One-line description of the live AIS connection.
 struct LiveStatusLabel: View {
     let live: LiveAIS
@@ -120,17 +141,28 @@ struct ActivityLogView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("What SeaUs is doing").font(.headline).padding([.horizontal, .top]).padding(.bottom, 6)
-            List(model.log) { entry in
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: icon(entry.kind)).foregroundStyle(color(entry.kind)).frame(width: 16)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.text).font(.callout)
-                        Text(entry.date.formatted(date: .omitted, time: .standard))
-                            .font(.caption2).foregroundStyle(.secondary)
+            // Plain SwiftUI (not List): on macOS a List here is an NSTableView whose
+            // minimum width changed with every new entry, which made the inspector
+            // column resize in a loop and crashed AppKit during the fleet check.
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    ForEach(model.log) { entry in
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: icon(entry.kind)).foregroundStyle(color(entry.kind)).frame(width: 16)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.text).font(.callout)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(entry.date.formatted(date: .omitted, time: .standard))
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     }
                 }
+                .padding(.horizontal)
             }
         }
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private func icon(_ kind: FleetModel.LogEntry.Kind) -> String {

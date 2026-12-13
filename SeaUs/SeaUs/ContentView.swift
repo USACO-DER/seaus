@@ -56,12 +56,25 @@ struct ContentView: View {
             }
             .navigationSplitViewColumnWidth(min: 300, ideal: 340)
         } detail: {
-            Group {
-                if let id = selection, let ship = LivestockShip.all.first(where: { $0.id == id }) {
-                    ShipDetailView(ship: ship, model: model)
-                        .id(ship.id)
-                } else {
-                    HowItWorksView(model: model)
+            // The activity feed is a fixed-width panel inside the detail area rather than
+            // an .inspector: on macOS the inspector column kept renegotiating its size with
+            // the split view as content streamed in, which crashed AppKit with a
+            // constraint loop ("more Update Constraints in Window passes than there are views").
+            HStack(spacing: 0) {
+                Group {
+                    if let id = selection, let ship = LivestockShip.all.first(where: { $0.id == id }) {
+                        ShipDetailView(ship: ship, model: model)
+                            .id(ship.id)
+                    } else {
+                        HowItWorksView(model: model)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if showActivity {
+                    Divider()
+                    ActivityLogView(model: model)
+                        .frame(width: 300)
+                        .frame(maxHeight: .infinity)
                 }
             }
             .toolbar {
@@ -72,11 +85,7 @@ struct ContentView: View {
                 }
             }
         }
-        .inspector(isPresented: $showActivity) {
-            ActivityLogView(model: model)
-                .inspectorColumnWidth(min: 260, ideal: 320, max: 420)
-        }
-        .frame(minWidth: 1000, minHeight: 620)
+        .frame(minWidth: 1100, minHeight: 620)
         .task { await model.loadAll() }
     }
 
@@ -86,14 +95,13 @@ struct ContentView: View {
                 Text("After the Headlines").font(.headline)
                 Text("Days at sea for every livestock ship").font(.caption).foregroundStyle(.secondary)
             }
-            if model.isLoading {
-                ProgressView(value: Double(model.checked), total: Double(model.total)) {
-                    Text("Checking \(model.checked) of \(model.total) ships…").font(.caption)
-                }
-            } else {
-                Text("\(model.statuses.count) ships checked · \(model.alertCount) with alerts · \(model.errors.count) not in GFW")
-                    .font(.caption).monospacedDigit()
-            }
+            // Same two lines while loading and after, so the header keeps a stable height.
+            Text(model.isLoading
+                 ? "Checking \(model.checked) of \(model.total) ships…"
+                 : "\(model.statuses.count) ships checked · \(model.alertCount) with alerts · \(model.errors.count) not in GFW")
+                .font(.caption).monospacedDigit()
+            FleetProgressBar(fraction: model.isLoading ? Double(model.checked) / Double(max(model.total, 1)) : 1)
+                .opacity(model.isLoading ? 1 : 0)
             LiveStatusLabel(live: model.live).font(.caption)
             Picker("Show", selection: $filter) {
                 ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
@@ -171,7 +179,6 @@ struct Chip: View {
         Label(text, systemImage: icon)
             .font(.caption2.bold())
             .lineLimit(1)
-            .fixedSize()
             .foregroundStyle(color)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(color.opacity(0.12), in: Capsule())
